@@ -33,8 +33,14 @@ DESC = {
     "R6": "MGSP bỏ CLS khỏi z",
     "R7": "MGSP gộp 2 ảnh (392 token + view embedding, 1 softmax)",
     "R8": "MGSP 4 query metadata + 4 query tĩnh",
+    # stage 12 (camera-ready, theo reviewer)
+    "R9": "EARLY chỉ metadata lâm sàng (tuổi, giới, skin tone, vị trí; 20 chiều)",
+    "R10": "EARLY chỉ 14 điểm MONET (rút từ ảnh)",
+    "R11": "MGSP, lr module attention x10 (5e-4), backbone + head 5e-5",
+    "R12": "MetaBlock (Pacheco & Krohling 2021) trên CLS từng ảnh",
 }
-MAIN, ABLATION, REF = ["R1", "R2", "R4"], ["R2", "R3", "R4", "R5", "R6", "R7", "R8"], "R4"
+MAIN = ["R1", "R2", "R4", "R9", "R10", "R11", "R12"]
+ABLATION, REF = ["R2", "R3", "R4", "R5", "R6", "R7", "R8"], "R4"
 W_GRID = np.round(np.arange(0.0, 0.55, 0.05), 2)
 
 
@@ -89,15 +95,15 @@ def pooled_row(name: str, desc: str, oof: pd.DataFrame, folds_dice: dict | None 
             "Sens": m["sensitivity"]}
 
 
-def find_tabular(dirs) -> dict:
-    """{tên mô hình ML: run} — chỉ lấy run ML có đủ 5 fold (ml_<tên>__5fold)."""
+def find_tabular(dirs, groups: str = "") -> dict:
+    """{tên mô hình ML: run} — chỉ lấy run ML có đủ 5 fold (ml_<tên>__5fold[__<nhóm metadata>])."""
     out = {}
     for root in dirs:
         root = resolve_path(root)
-        for d in sorted(root.glob("ml_*__5fold")) if root.exists() else []:
+        for d in sorted(root.glob("ml_*__5fold" + (f"__{groups}" if groups else ""))) if root.exists() else []:
             r = read_run(d)
             if r:
-                out[d.name.removeprefix("ml_").removesuffix("__5fold")] = r
+                out[d.name.removeprefix("ml_").removesuffix(f"__{groups}" if groups else "").removesuffix("__5fold")] = r
     return out
 
 
@@ -176,6 +182,20 @@ def main():
     sheets["Bang2_chinh"] = t2
     md += ["## Bảng 2 — So sánh chính (val, 5 fold)", "", md_table(t2.map(lambda x: f3(x) if isinstance(x, float) else x)), ""]
 
+    # ---- Bảng 2b: mô hình chỉ metadata theo nhóm trường (lâm sàng / MONET / cả hai)
+    rows = []
+    for g, label in [("", "clinical + monet (34)"), ("clinical", "clinical (20)"), ("monet", "monet (14)")]:
+        tg = find_tabular(args.dirs, g)
+        for name, r in sorted(tg.items()):
+            o = pd.read_csv(r["dir"] / "oof.csv")
+            rows.append(pooled_row(f"{name} [{label}]", "ML chỉ trên metadata", o,
+                                   {f: m["dice"] for f, m in r["metrics"]["per_fold"].items()}))
+    if rows:
+        t2b = pd.DataFrame(rows)
+        sheets["Bang2b_metadata_nhom"] = t2b
+        md += ["## Bảng 2b — Chỉ metadata theo nhóm trường (5 fold)", "",
+               md_table(t2b.map(lambda x: f3(x) if isinstance(x, float) else x)), ""]
+
     # ---- Bảng 3: ablation fold 0
     rows = []
     r0 = ref["runs"].get(0) if ref else None
@@ -192,10 +212,11 @@ def main():
             row.update({"Δ Dice vs R4": dl, "KTC 95%": f"[{lo:+.3f}, {hi:+.3f}]", "P(Δ>0)": p})
         rows.append(row)
     t3 = pd.DataFrame(rows)
-    sheets["Bang3_ablation_f0"] = t3
-    md += ["## Bảng 3 — Ablation (fold 0, 1.048 lesion)", "",
-           "Δ = Dice(variant) − Dice(R4) trên cùng lesion; KTC bootstrap 2.000 lần. Δ âm: thành phần bị đổi có ích.", "",
-           md_table(t3.map(lambda x: f3(x) if isinstance(x, float) else x)), ""]
+    if rows:
+        sheets["Bang3_ablation_f0"] = t3
+        md += ["## Bảng 3 — Ablation (fold 0, 1.048 lesion)", "",
+               "Δ = Dice(variant) − Dice(R4) trên cùng lesion; KTC bootstrap 2.000 lần. Δ âm: thành phần bị đổi có ích.", "",
+               md_table(t3.map(lambda x: f3(x) if isinstance(x, float) else x)), ""]
 
     # ---- Bảng 4: theo lớp
     per = {}
@@ -228,7 +249,7 @@ def main():
     rows = []
     for v in sorted(V):
         o = V[v]["oof"]
-        cols = [c for c in o.columns if c.split("_")[0] in ("ent", "ovl", "mass")]
+        cols = [c for c in o.columns if c.split("_")[0] in ("ent", "ovl", "mass", "gate")]
         if cols:
             rows.append({"Variant": v, **o[cols].mean().round(3).to_dict()})
     if rows:
@@ -236,7 +257,7 @@ def main():
         sheets["Bang6_attention"] = t6
         md += ["## Bảng 6 — Attention (trung bình trên OOF)", "",
                "ent = entropy chuẩn hoá (1 trải đều, 0 dồn 1 ô) · ovl = chồng lấn bản đồ query metadata vs query tĩnh · "
-               "mass = (R7) tỉ lệ attention rơi vào từng ảnh", "",
+               "mass = (R7) tỉ lệ attention rơi vào từng ảnh · gate = (R12) |cổng MetaBlock − 0.5| trung bình", "",
                md_table(t6.map(lambda x: f3(x) if isinstance(x, float) else x)), ""]
         if REF in V:
             o = V[REF]["oof"]

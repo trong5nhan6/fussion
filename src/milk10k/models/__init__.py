@@ -15,6 +15,7 @@ from .concat_mlp import ConcatMLP
 from .hmf import HybridMetaFusion
 from .hybrid import HybridMoE
 from .image_baseline import ImageBaseline
+from .metablock import MetaBlockFusion
 from .mgsp import MGSP
 from .moe import MultimodalMoE
 
@@ -61,6 +62,14 @@ def _build_concat_mlp(cfg: dict, meta_dim: int):
                      trainable_blocks=m.get("trainable_blocks"))
 
 
+def _build_metablock(cfg: dict, meta_dim: int):
+    m = cfg["model"]
+    return MetaBlockFusion(m["backbone"], m["views"], meta_dim, pretrained=m.get("pretrained", True),
+                           img_size=cfg["data"]["img_size"], grad_checkpointing=m.get("grad_checkpointing", False),
+                           drop_path_rate=m.get("drop_path_rate", 0.0), trainable_blocks=m.get("trainable_blocks"),
+                           hidden=m.get("mlp_hidden", 512), dropout=m.get("dropout", 0.3), **cfg.get("metablock", {}))
+
+
 def _build_mgsp(cfg: dict, meta_dim: int):
     m = cfg["model"]
     return MGSP(m["backbone"], m["views"], meta_dim, pretrained=m.get("pretrained", True),
@@ -74,6 +83,7 @@ MODELS = {
     "moe": _build_moe,      # multimodal MoE, hướng A/B/C/D/E (configs/moe/)
     "concat_mlp": _build_concat_mlp,  # nối CLS các ảnh (+ metadata tuỳ chọn) -> MLP 2 lớp
     "mgsp": _build_mgsp,    # metadata-guided spatial pooling (bài TAIMMA, configs: khối mgsp)
+    "metablock": _build_metablock,  # MetaBlock (Pacheco & Krohling 2021) trên CLS từng ảnh (bài TAIMMA, camera-ready)
     "hmf": _build_hmf,      # hybrid metadata fusion = MoE-D + nhánh nối sớm + token MGSP (bài Q1, khối hmf)
     "hybrid_moe": _build_hybrid,  # MoE-D với 2 backbone/ảnh: ViT|Swin (model.backbone) + CNN (hybrid.cnn_backbone)
 }

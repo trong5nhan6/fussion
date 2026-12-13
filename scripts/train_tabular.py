@@ -96,7 +96,8 @@ def run_model(name: str, cfg: dict, df: pd.DataFrame, test_df: pd.DataFrame):
     folds = cfg["train"]["folds"]
     mode = resolve_postprocess(cfg)
     tag = f"fold{folds[0]}" if len(folds) == 1 else f"{len(folds)}fold"
-    run_name = f"ml_{name}__{tag}"
+    groups = cfg["data"].get("meta_groups")
+    run_name = f"ml_{name}__{tag}" + (f"__{'+'.join(groups)}" if groups else "")   # nhóm metadata con: thêm hậu tố
     run_dir = resolve_path(cfg["output_dir"]) / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     logger = get_logger(run_dir / "train.log", name=run_name)
@@ -104,14 +105,14 @@ def run_model(name: str, cfg: dict, df: pd.DataFrame, test_df: pd.DataFrame):
     seed = cfg["seed"]
     logger.info(f"Run          : {run_name}")
     logger.info(f"Model        : {MODELS[name][0](seed)}")
-    logger.info(f"Đầu vào      : metadata {MetadataEncoder().fit(df).dim} chiều (tuổi, giới, skin tone, vị trí, 14 MONET)")
+    logger.info(f"Đầu vào      : metadata {MetadataEncoder(groups).fit(df).dim} chiều (nhóm: {groups or 'clinical + monet'})")
     logger.info(f"Imbalance    : {'sample_weight = sqrt(balanced)' if MODELS[name][1] else 'không (mô hình không hỗ trợ)'}")
     logger.info(f"Đánh giá     : ngưỡng > 0.5 mỗi lớp, hậu xử lý={mode} | loss = CE | acc = top-1 đa lớp")
 
     oofs, test_probs, per_fold = [], [], {}
     for fold in folds:
         tr, va = df[df.fold != fold], df[df.fold == fold]
-        enc = MetadataEncoder().fit(tr)
+        enc = MetadataEncoder(groups).fit(tr)
         X_tr, y_tr, X_va, y_va = enc.transform(tr), tr.label.to_numpy(), enc.transform(va), va.label.to_numpy()
         tf = time.time()
         model = fit(name, seed, X_tr, y_tr)

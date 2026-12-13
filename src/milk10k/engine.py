@@ -293,7 +293,7 @@ def train_one_fold(cfg: dict, fold, df: pd.DataFrame, run_dir: Path, device, log
         tr_df, va_df = df[df.fold != fold].reset_index(drop=True), df[df.fold == fold].reset_index(drop=True)
     tr_labels = tr_df.label.to_numpy()
 
-    meta_enc = MetadataEncoder().fit(tr_df)
+    meta_enc = MetadataEncoder(cfg["data"].get("meta_groups")).fit(tr_df)
     model = build_model(cfg, meta_enc.dim).to(device)
     if activation == "sigmoid" and getattr(model, "longtail", False):
         raise ValueError("loss bce (sigmoid) không dùng được với hướng long-tail C/D/E (3 head softmax riêng)")

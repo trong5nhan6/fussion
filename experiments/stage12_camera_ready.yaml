@@ -1,0 +1,19 @@
+# Stage 12 — bản camera-ready bài TAIMMA 2027 (Paper 160): thí nghiệm bổ sung theo ý kiến reviewer.
+# Cùng recipe với stage 8 (ViT-B/16 224px · r5_nobce: CE + sampler q0.5, squash, aug mạnh, backbone lr x1.0,
+# drop path 0.1 · lr 5e-5 · dropout 0.4 · 20 epoch · patience 5), cùng 5 fold, seed 42.
+# Tên run: vit_base__abl_<variant>__f<fold> -> bảng: python scripts/mgsp_tables.py --dirs outputs
+#
+#   R9  EARLY chỉ metadata lâm sàng (tuổi, giới, skin tone, vị trí; 20 chiều)        -> R1-C4, R2-4
+#   R10 EARLY chỉ 14 điểm MONET (đặc trưng rút từ ảnh)                               -> R1-C4, R2-4
+#   R11 MGSP, lr module attention x10 (5e-4; backbone và head giữ 5e-5)              -> R1-C3
+#   R12 MetaBlock (Pacheco & Krohling 2021) trên CLS từng ảnh, metadata 34 chiều    -> R1-C3
+name: stage12_camera_ready
+backbones:
+  vit_base: configs/baselines/vit_base.yaml
+set: [train.lr=5.0e-5, model.dropout=0.4]
+
+variants:
+  R9:  {arch: null, overlay: r5_nobce, set: [model.name=concat_mlp, model.concat_meta=true, "data.meta_groups=[clinical]"], folds: [0, 1, 2, 3, 4]}
+  R10: {arch: null, overlay: r5_nobce, set: [model.name=concat_mlp, model.concat_meta=true, "data.meta_groups=[monet]"], folds: [0, 1, 2, 3, 4]}
+  R11: {arch: null, overlay: r5_nobce, set: [model.name=mgsp, mgsp.module_lr_mult=10], folds: [0, 1, 2, 3, 4]}
+  R12: {arch: null, overlay: r5_nobce, set: [model.name=metablock], folds: [0, 1, 2, 3, 4]}

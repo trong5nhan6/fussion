@@ -14,6 +14,8 @@ Biến thể (khối `mgsp:` trong config):
   attn_views=[derm]   : chỉ derm qua attention, clin chỉ dùng CLS
   use_cls=false       : bỏ CLS của các ảnh đã qua attention khỏi z
   joint=true          : gộp patch các ảnh thành 1 chuỗi (+ view embedding), 1 softmax chung cho mọi ảnh
+  module_lr_mult=10   : lr riêng cho module attention mới khởi tạo (query + cross-attention) = train.lr x hệ số;
+                        head MLP vẫn dùng train.lr (bản camera-ready, trả lời reviewer về việc module train chưa đủ)
 """
 import math
 
@@ -66,8 +68,9 @@ class MGSP(nn.Module):
     def __init__(self, backbone: str, views, meta_dim: int, pretrained=True, img_size=224, grad_checkpointing=False,
                  drop_path_rate=0.0, trainable_blocks=None, k_meta=2, k_static=2, n_heads=8, attn_views=None,
                  joint=False, use_cls=True, meta_in_z=True, meta_hidden=256, ffn_mult=2, attn_dropout=0.1,
-                 hidden=512, dropout=0.3, num_classes=NUM_CLASSES):
+                 hidden=512, dropout=0.3, module_lr_mult=1.0, num_classes=NUM_CLASSES):
         super().__init__()
+        self.module_lr_mult = float(module_lr_mult)
         if meta_dim <= 0:
             raise ValueError("MGSP cần vector metadata (meta_dim > 0)")
         if k_meta + k_static <= 0:
@@ -160,9 +163,12 @@ class MGSP(nn.Module):
     # ------------------------------------------------------------------ giao diện engine
     def param_groups(self, lr: float, backbone_lr_mult: float):
         enc = set(id(p) for p in self.encoder.parameters())
+        head = set(id(p) for p in self.head.parameters())
+        module = [p for p in self.parameters() if id(p) not in enc and id(p) not in head]
         return [
             {"params": list(self.encoder.parameters()), "lr": lr * backbone_lr_mult},
-            {"params": [p for p in self.parameters() if id(p) not in enc], "lr": lr},
+            {"params": module, "lr": lr * self.module_lr_mult},
+            {"params": list(self.head.parameters()), "lr": lr},
         ]
 
     def normalization(self):

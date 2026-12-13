@@ -14,6 +14,7 @@ data:
   folds_csv: splits/folds_5.csv   # nằm trong repo (scripts/make_folds.py), để mọi máy dùng cùng cách chia
   img_size: 320          # kích thước ảnh vuông đưa vào mô hình
   resize: squash         # squash: resize thẳng về vuông (dùng 100% điểm ảnh) | pad: giữ tỉ lệ 4:3 + pad viền đen
+  meta_groups: null      # null = mọi trường metadata (34) | [clinical] (20) | [monet] (14)
   aug: strong            # strong: RandomResizedCrop, xoay, màu, blur/nhiễu, xoá vùng | basic: lật, affine, màu nhẹ
   num_workers: 4
   prefetch_factor: 2      # số batch mỗi worker chuẩn bị trước
@@ -62,6 +63,12 @@ mgsp:
   meta_hidden: 256       # lớp ẩn của MLP sinh query metadata
   ffn_mult: 2            # FFN sau attention: D -> D*ffn_mult -> D
   attn_dropout: 0.1
+  module_lr_mult: 1.0     # lr của query + cross-attention = train.lr x hệ số (head giữ train.lr)
+
+# MetaBlock (Pacheco & Krohling 2021) trên CLS của từng ảnh (model.name: metablock, src/milk10k/models/metablock.py)
+metablock:
+  shared: false          # true: 1 khối f/g dùng chung cho 2 ảnh | false: mỗi ảnh 1 khối riêng
+  module_lr_mult: 1.0
 
 # HMF — hybrid metadata fusion (model.name: hmf, configs/moe/HMF.yaml, src/milk10k/models/hmf.py, bài Q1).
 # Các tham số MoE (d_model, lt_taus, modality_dropout, ...) lấy từ khối `moe`; ở đây chỉ phần mới.

@@ -828,3 +828,72 @@ def test_stage11_grid_configs():
         assert cfg["moe"]["d_model"] == 256 and cfg["train"]["sampler_q"] == 0.5 and cfg["data"]["img_size"] == 384
         assert cfg["train"]["batch_size"] * cfg["train"]["accum_steps"] == 64
         assert type(build_model(cfg, meta_dim=34)).__name__ == "MultimodalMoE"
+
+
+# ---------------------------------------------------------------- stage 12 (TAIMMA camera-ready)
+@pytest.mark.parametrize("groups,dim", [(None, 34), (["clinical"], 20), (["monet"], 14), (["monet", "clinical"], 34)])
+def test_metadata_groups(groups, dim):
+    cfg = load_config(ROOT / "configs" / "default.yaml")
+    df = load_train_df(cfg)
+    enc = MetadataEncoder(groups).fit(df)
+    X = enc.transform(df)
+    assert enc.dim == dim == X.shape[1] == len(enc.feature_names)
+    back = MetadataEncoder().load_state_dict(enc.state_dict())       # checkpoint giữ nhóm trường
+    assert back.feature_names == enc.feature_names
+    old = MetadataEncoder().load_state_dict({"age_mean": 1.0, "age_std": 1.0})   # checkpoint cũ -> 34 chiều
+    assert old.dim == 34
+    with pytest.raises(ValueError):
+        MetadataEncoder(["demo"])
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_metablock_forward_backward(shared):
+    cfg = load_config(ROOT / "configs" / "default.yaml",
+                      ["model.pretrained=false", "model.name=metablock", "model.backbone=vit_tiny_patch16_224",
+                       "data.img_size=224", f"metablock.shared={str(shared).lower()}", "metablock.module_lr_mult=10"])
+    model = build_model(cfg, meta_dim=20)
+    batch = {"images": {v: torch.randn(3, 3, 224, 224) for v in ("clin", "derm")}, "meta": torch.randn(3, 20)}
+    out = model(batch)
+    assert out.shape == (3, NUM_CLASSES)
+    out.sum().backward()
+    assert all(p.grad is not None for p in model.blocks.parameters())
+    for k, t in model.last_explain.items():
+        assert t.shape == (3,) and torch.isfinite(t).all(), k
+    groups = model.param_groups(1e-4, 1.0)
+    assert sum(len(g["params"]) for g in groups) == len(list(model.parameters()))
+    assert [g["lr"] for g in groups] == [1e-4, pytest.approx(1e-3), 1e-4]
+
+
+def test_mgsp_module_lr_mult():
+    cfg = load_config(ROOT / "configs" / "default.yaml",
+                      ["model.pretrained=false", "model.name=mgsp", "model.backbone=vit_tiny_patch16_224",
+                       "data.img_size=224", "mgsp.n_heads=4", "mgsp.module_lr_mult=10"])
+    model = build_model(cfg, meta_dim=34)
+    enc, mod, head = model.param_groups(5e-5, 1.0)
+    assert enc["lr"] == 5e-5 and mod["lr"] == pytest.approx(5e-4) and head["lr"] == 5e-5
+    assert len(head["params"]) == len(list(model.head.parameters()))
+    assert sum(len(g["params"]) for g in (enc, mod, head)) == len(list(model.parameters()))
+
+
+def test_stage12_grid_configs():
+    """Lưới stage 12: 4 variant x 5 fold, đúng mô hình, đúng số chiều metadata, cùng recipe stage 8."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import yaml
+    from run_grid import build_variant_jobs
+    from milk10k.utils import resolve_path
+    exp = yaml.safe_load(open(ROOT / "experiments" / "stage12_camera_ready.yaml", encoding="utf-8"))
+    jobs = build_variant_jobs(exp, "configs/env/colab_a100.yaml")
+    assert len(jobs) == 4 * 5
+    df = load_train_df(load_config(ROOT / "configs" / "default.yaml"))
+    want = {"R9": ("ConcatMLP", 20), "R10": ("ConcatMLP", 14), "R11": ("MGSP", 34), "R12": ("MetaBlockFusion", 34)}
+    for j in jobs:
+        if not j.name.endswith("__f0"):
+            continue
+        cfg = load_config([resolve_path(c) for c in j.configs], [*j.sets, "model.pretrained=false"])
+        assert cfg["data"]["img_size"] == 224 and cfg["train"]["sampler_q"] == 0.5
+        assert cfg["train"]["lr"] == 5e-5 and cfg["train"]["backbone_lr_mult"] == 1.0 and cfg["model"]["dropout"] == 0.4
+        dim = MetadataEncoder(cfg["data"].get("meta_groups")).fit(df).dim
+        name, d = want[j.extra["variant"]]
+        assert dim == d, j.name
+        model = build_model(cfg, meta_dim=dim)
+        assert type(model).__name__ == name and model.uses_metadata, j.name
